@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+data/
+/artifacts-files/
+*.dump
+.env*
+.DS_Store
+*.log
+coverage/
+playwright-report/
+test-results/

@@ -1,0 +1,53 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: artifacts
+      POSTGRES_USER: artifacts
+      POSTGRES_HOST_AUTH_METHOD: trust
+    # Only the app shares this Unix socket. Postgres has no network listener.
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    volumes:
+      - database:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "artifacts", "-d", "artifacts"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PORT:-3840}:3840"
+    environment:
+      PGHOST: /var/run/postgresql
+      PGUSER: artifacts
+      PGDATABASE: artifacts
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3840}}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+    volumes:
+      - files:/app/data
+      - socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3840/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  database:
+  files:
+  socket:
