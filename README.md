@@ -10,6 +10,7 @@
   <a href="#connect-an-agent">Connect an agent</a> ·
   <a href="docs/hosting.md">Self-hosting</a> ·
   <a href="docs/api.md">API</a> ·
+  <a href="contributions.md">Contributing</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
@@ -127,6 +128,8 @@ npm test
 
 Tests launch an isolated Compose project on port 48358, exercise the browser and both MCP transports, then remove the test volumes. Set `TEST_PORT` to choose another port. See the [hosting guide](docs/hosting.md) for a local development setup.
 
-Issues and pull requests are welcome. For a new preview format, include a small redistributable fixture and describe how a comment should stay attached to it.
+## Contributing
+
+[Read the contributor guide](contributions.md) to report a bug, try your first change locally or open a pull request. For a new preview format, include a small redistributable sample and describe how a comment should stay attached to it.
 
 [MIT](LICENSE)
