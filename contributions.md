@@ -33,7 +33,8 @@ Run `docker compose up --build -d --wait` again after source changes. Stop the s
 | If you’re working on | Start here |
 | --- | --- |
 | File detection and previews | [File types](web/api.ts) and [preview components](web/preview.tsx) |
-| Pinned comments and discussion | [HTML anchors](web/anchors.js) and [review screen](web/review.tsx) |
+| Live cursors and change notifications | [Event stream](server/live.ts) and [browser presence](web/presence.tsx) |
+| Pinned comments and discussion | [Annotation tools](web/markup.tsx), [HTML anchors](web/anchors.js) and [review screen](web/review.tsx) |
 | Uploads, revisions and sharing | [Artifact routes](server/artifacts.ts) and [storage](server/storage.ts) |
 | MCP tools and local files | [Tool definitions](server/tools.ts), [stdio bridge](server/stdio.ts) and [API reference](docs/api.md) |
 | Accounts and invitations | [Account UI](web/account.tsx) and [authentication](server/auth.ts) |

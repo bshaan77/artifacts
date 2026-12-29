@@ -6,6 +6,8 @@ import { parseCookie } from "cookie";
 import { z } from "zod";
 import { db, hash, secret, HttpError, transaction, origin, maxBytes } from "./db.js";
 
+import { disconnect } from "./live.js";
+
 export interface User {
   id: string;
   name: string;
@@ -17,6 +19,7 @@ declare global {
   namespace Express {
     interface Locals {
       user: User;
+      sessionExpiry: Date;
     }
   }
 }
@@ -60,13 +63,15 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     : parseCookie(req.headers.cookie || "")[sessionCookie];
   if (token) {
     const { rows } = await db.query(
-      `SELECT u.id, u.name, u.email, u.admin, c.label AS agent
+      `SELECT u.id, u.name, u.email, u.admin, c.label AS agent, c.expires
       FROM credentials c JOIN users u ON c.user_id=u.id
       WHERE digest=$1 AND expires>now() AND active AND (label IS NOT NULL)=$2`,
       [hash(token), !!bearer],
     );
     if (rows[0]) {
-      res.locals.user = rows[0];
+      const { expires, ...user } = rows[0];
+      res.locals.sessionExpiry = expires;
+      res.locals.user = user;
       return next();
     }
   }
@@ -131,6 +136,7 @@ auth.use((_req, res, next) => {
 auth.post("/logout", async (req, res) => {
   const cookie = parseCookie(req.headers.cookie || "")[sessionCookie];
   await db.query("DELETE FROM credentials WHERE digest=$1", [hash(cookie!)]);
+  disconnect("sessions/" + res.locals.user.id);
   res.clearCookie(sessionCookie);
   res.json({ ok: true });
 });
@@ -190,5 +196,6 @@ auth.patch("/members/:id", async (req, res) => {
     if (!result.rowCount) throw new HttpError(400, "Choose a non-admin member.");
     if (!active) await client.query("DELETE FROM credentials WHERE user_id=$1", [id]);
   });
+  if (!active) disconnect("sessions/" + id);
   res.json({ ok: true });
 });

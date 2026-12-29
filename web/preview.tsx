@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Download,
   Headphones,
-  MousePointer2,
   MessageCirclePlus,
   Monitor,
   Smartphone,
@@ -14,8 +13,10 @@ import {
 } from "lucide-react";
 import Markdown from "react-markdown";
 import Papa from "papaparse";
-import { type Anchor, type Point, type Revision, type Thread, kind, mime, request, size } from "./api.js";
+import { type Anchor, type Revision, type Thread, kind, mime, request, size } from "./api.js";
 import { FileIcon } from "./common.js";
+import { Cursors, type Room } from "./presence.js";
+import { useMarkup } from "./markup.js";
 import anchorScript from "./anchors.js?raw";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -161,10 +162,14 @@ export function Preview({
   path,
   revision,
   discussion,
+  comparing = false,
+  room,
 }: {
   path: string;
   revision: Revision;
   discussion?: Discussion;
+  comparing?: boolean;
+  room?: Room;
 }) {
   const { filename } = revision;
   const format = kind(filename);
@@ -172,7 +177,6 @@ export function Preview({
   const [pdfFile, setPdfFile] = useState<Blob>();
   const [content, setContent] = useState<string>();
   const [error, setError] = useState("");
-  const [pinning, setPinning] = useState(false);
   const [width, setWidth] = useState(0);
   const [full, setFull] = useState(false);
   const [page, setPage] = useState(1);
@@ -183,6 +187,7 @@ export function Preview({
   const timed = ["Video", "Audio"].includes(format);
   const focused = discussion?.focused;
   const frame = useRef<HTMLIFrameElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const [imageBounds, setImageBounds] = useState<{ x: number; y: number; width: number; height: number }>();
   useEffect(() => {
@@ -204,56 +209,7 @@ export function Preview({
       image.removeEventListener("load", update);
     };
   }, [url]);
-  const [ready, setReady] = useState(false);
-  const [positions, setPositions] = useState<Point[]>([]);
-  const pending = useRef<Point | null>(null);
-  const pins = useMemo(() => {
-    const visible = (discussion?.threads ?? [])
-      .map((thread, index) => ({
-        anchor: thread.anchor,
-        number: index + 1,
-        thread,
-      }))
-      .filter((p) => p.thread.version === revision.version && p.anchor && "x" in p.anchor);
-    const draft = discussion?.draft;
-    return draft && "x" in draft
-      ? [...visible, { anchor: draft, number: undefined, thread: undefined }]
-      : visible;
-  }, [discussion?.threads, discussion?.draft, revision.version]);
-
-  function relay(data: object) {
-    frame.current?.contentWindow?.postMessage(data, "*");
-  }
-  useEffect(() => {
-    if (!discussion || format !== "HTML") return;
-    function receive(event: MessageEvent) {
-      if (!event.source || event.source !== frame.current?.contentWindow) return;
-      const message = event.data;
-      if (message?.type === "ready") setReady(true);
-      if (
-        message?.type === "layout" &&
-        Array.isArray(message.positions) &&
-        message.positions.length === pins.length
-      ) {
-        if (message.positions.every((p: Point) => Number.isFinite(p?.x) && Number.isFinite(p?.y)))
-          setPositions(message.positions);
-      }
-      if (message?.type === "point" && pending.current) {
-        const point = pending.current;
-        pending.current = null;
-        const a = message.anchor;
-        if (Array.isArray(a?.path) && typeof a.tag === "string") {
-          discussion?.place({ ...point, path: a.path, tag: a.tag, dx: a.dx, dy: a.dy });
-        }
-      }
-    }
-    window.addEventListener("message", receive);
-    if (ready) relay({ type: "track", pins: pins.map((pin) => pin.anchor) });
-    return () => window.removeEventListener("message", receive);
-  }, [ready, pins, discussion]);
-  useEffect(() => {
-    if (ready && focused?.anchor && "x" in focused.anchor) relay({ type: "focus", anchor: focused.anchor });
-  }, [ready, focused?.id]);
+  const markup = useMarkup(format, revision.version, frame, discussion, () => setFull(false));
   useEffect(() => {
     if (unsupported) return;
     const controller = new AbortController();
@@ -285,13 +241,28 @@ export function Preview({
     if (!anchor || focused.version !== revision.version) return;
     if ("seconds" in anchor && media.current) media.current.currentTime = anchor.seconds;
     if ("page" in anchor) setPage(anchor.page);
-    if ("line" in anchor) document.getElementById("line-" + anchor.line)?.scrollIntoView({ block: "center" });
-  }, [focused, content, url]);
+    if ("line" in anchor)
+      canvas.current?.querySelector("#line-" + anchor.line)?.scrollIntoView({ block: "center" });
+    if ("offset" in anchor && anchor.offset !== undefined) {
+      const article = canvas.current?.querySelector(".markdown");
+      if (!article) return;
+      const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+      let offset = anchor.offset;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const length = node.textContent?.length ?? 0;
+        if (offset < length) {
+          node.parentElement?.scrollIntoView({ block: "center" });
+          break;
+        }
+        offset -= length;
+      }
+    }
+  }, [focused?.id, content, url]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFull(false);
-        setPinning(false);
+        markup.reset();
       }
     };
     document.addEventListener("keydown", escape);
@@ -380,99 +351,73 @@ export function Preview({
     }
   }
 
-  function pin(anchor: Anchor | null, thread?: Thread, number?: number) {
-    if (!anchor || !("x" in anchor) || anchor.y < 0 || anchor.y > 1 || anchor.x < 0 || anchor.x > 1)
-      return null;
-    return (
-      <button
-        className={"pin " + (!thread || focused?.id === thread.id ? "active" : "")}
-        style={{
-          left: `clamp(4px, ${anchor.x * 100}%, 100% - 27px)`,
-          top: `clamp(29px, ${anchor.y * 100}%, 100% - 1px)`,
-        }}
-        key={thread?.id || "new"}
-        title={thread?.messages[0].body || "New pin"}
-        onClick={() => {
-          if (thread) discussion?.choose(thread);
-        }}
-      >
-        {number ?? "+"}
-      </button>
-    );
-  }
   return (
     <main className={"stage " + (full ? "expanded" : "")}>
-      <div className="toolbar row spread">
-        <div className="row">
-          {discussion && canPin && (
-            <div className="segmented row">
-              <button title="Interact" className={!pinning ? "chosen" : ""} onClick={() => setPinning(false)}>
-                <MousePointer2 />
-              </button>
-              <button
-                title="Place a pin"
-                className={pinning ? "chosen" : ""}
-                onClick={() => setPinning(true)}
-              >
+      {!comparing && (
+        <div className="toolbar row spread">
+          <div className="row">
+            {markup.controls}
+            {discussion && timed && (
+              <button onClick={() => discussion.place({ seconds: media.current?.currentTime || 0 })}>
                 <MessageCirclePlus />
-                Pin
+                Timestamp
               </button>
+            )}
+            {discussion && format === "PDF" && (
+              <button onClick={() => discussion.place({ page })}>
+                <MessageCirclePlus />
+                Page {page}
+              </button>
+            )}
+            {!canPin && !timed && format !== "PDF" && (
+              <small>{format === "Text" && discussion ? "Select a line number to comment" : format}</small>
+            )}
+          </div>
+          {format === "HTML" && (
+            <div className="devices row">
+              {(
+                [
+                  [0, Monitor, "Desktop"],
+                  [768, Tablet, "Tablet"],
+                  [390, Smartphone, "Phone"],
+                ] as const
+              ).map(([pixels, Icon, title]) => {
+                return (
+                  <button
+                    className={"icon " + (width === pixels ? "chosen" : "")}
+                    key={pixels}
+                    title={title}
+                    onClick={() => setWidth(pixels)}
+                  >
+                    <Icon />
+                  </button>
+                );
+              })}
             </div>
           )}
-          {discussion && timed && (
-            <button onClick={() => discussion.place({ seconds: media.current?.currentTime || 0 })}>
-              <MessageCirclePlus />
-              Timestamp
+          <div className="row">
+            <DownloadButton path={path} filename={filename} />
+            <button
+              className="icon"
+              title={full ? "Exit full screen" : "Full screen"}
+              onClick={() => {
+                setFull(!full);
+                markup.reset();
+              }}
+            >
+              {full ? <Minimize /> : <Maximize />}
             </button>
-          )}
-          {discussion && format === "PDF" && (
-            <button onClick={() => discussion.place({ page })}>
-              <MessageCirclePlus />
-              Page {page}
-            </button>
-          )}
-          {!canPin && !timed && format !== "PDF" && (
-            <small>{format === "Text" && discussion ? "Select a line number to comment" : format}</small>
-          )}
-        </div>
-        {format === "HTML" && (
-          <div className="devices row">
-            {(
-              [
-                [0, Monitor, "Desktop"],
-                [768, Tablet, "Tablet"],
-                [390, Smartphone, "Phone"],
-              ] as const
-            ).map(([pixels, Icon, title]) => {
-              return (
-                <button
-                  className={"icon " + (width === pixels ? "chosen" : "")}
-                  key={pixels}
-                  title={title}
-                  onClick={() => setWidth(pixels)}
-                >
-                  <Icon />
-                </button>
-              );
-            })}
           </div>
-        )}
-        <div className="row">
-          <DownloadButton path={path} filename={filename} />
-          <button
-            className="icon"
-            title={full ? "Exit full screen" : "Full screen"}
-            onClick={() => {
-              setFull(!full);
-              setPinning(false);
-            }}
-          >
-            {full ? <Minimize /> : <Maximize />}
-          </button>
         </div>
-      </div>
-      <div className={"canvas " + format} style={{ maxWidth: width || "100%" }}>
+      )}
+      <div
+        ref={canvas}
+        onMouseUp={markup.selectText}
+        className={"canvas " + format}
+        style={{ maxWidth: width || "100%" }}
+      >
         {display()}
+        {room && <Cursors room={room} frame={frame} canvas={canvas} bounds={imageBounds} />}
         {canPin && discussion && (
           <div
             className="annotations"
@@ -485,29 +430,11 @@ export function Preview({
               }
             }
           >
-            {pinning && (
-              <div
-                className="target"
-                onClick={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect();
-                  const point = {
-                    x: (e.clientX - box.left) / box.width,
-                    y: (e.clientY - box.top) / box.height,
-                  };
-                  if (ready) {
-                    pending.current = point;
-                    relay({ type: "pick", ...point });
-                  }
-                  discussion.place(point);
-                  setPinning(false);
-                  setFull(false);
-                }}
-              />
-            )}
-            {pins.map((p, index) => pin(positions[index] ?? p.anchor, p.thread, p.number))}
+            {markup.layer}
           </div>
         )}
       </div>
+      {markup.prompt}
     </main>
   );
 }

@@ -4,7 +4,8 @@ import { ArrowRight, LockKeyhole, Users, MessageCircle, Search, Plus, Sparkles, 
 import { api, post, type User, type Item, RequestError, ago, kind, size } from "./api.js";
 import { Account, Upload, Login } from "./account.js";
 import { Avatar, Brand, FileIcon, useAction } from "./common.js";
-import { Review, Snapshot } from "./review.js";
+import { useLive } from "./live.js";
+import { Review } from "./review.js";
 import "./style.css";
 
 function Library({ user }: { user: User }) {
@@ -13,6 +14,8 @@ function Library({ user }: { user: User }) {
   const [mine, setMine] = useState(false);
   const [page, setPage] = useState(0);
   const [more, setMore] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  useLive("/artifacts", () => setGeneration((n) => n + 1));
   const [loaded, setLoaded] = useState(false);
   const [upload, setUpload] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -38,7 +41,7 @@ function Library({ user }: { user: User }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [query, mine, page]);
+  }, [query, mine, page, generation]);
 
   async function example() {
     const form = new FormData();
@@ -178,10 +181,10 @@ function App() {
       })
       .catch((e) => setError(e.message));
   }, []);
-  if (snapshot) return <Snapshot path={"/shared/" + snapshot[1] + "/" + snapshot[2]} />;
+  if (snapshot) return <Review path={"/shared/" + snapshot[1] + "/" + snapshot[2]} />;
   if (error) return <p role="alert">{error}</p>;
   if (!user) return setup === undefined ? null : <Login setup={setup} />;
-  return artifact ? <Review id={artifact[1]} user={user} /> : <Library user={user} />;
+  return artifact ? <Review path={"/artifacts/" + artifact[1]} user={user} /> : <Library user={user} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

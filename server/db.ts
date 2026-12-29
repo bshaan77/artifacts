@@ -83,6 +83,15 @@ export async function initialize() {
       body text NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp()
     );
     CREATE INDEX IF NOT EXISTS message_thread ON messages(thread);
+    ALTER TABLE shares ADD COLUMN IF NOT EXISTS allow_comments boolean NOT NULL DEFAULT false;
+    ALTER TABLE shares ADD COLUMN IF NOT EXISTS review_id uuid NOT NULL DEFAULT gen_random_uuid();
+    ALTER TABLE threads ADD COLUMN IF NOT EXISTS review_id uuid;
+    CREATE INDEX IF NOT EXISTS thread_review ON threads(review_id) WHERE review_id IS NOT NULL;
+    ALTER TABLE threads ADD COLUMN IF NOT EXISTS intent text NOT NULL DEFAULT 'comment';
+    ALTER TABLE threads ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal';
+    ALTER TABLE threads ADD COLUMN IF NOT EXISTS resolved_version integer;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS guest_name text;
+    ALTER TABLE messages ALTER COLUMN author DROP NOT NULL;
     DELETE FROM credentials WHERE expires <= now();
     DELETE FROM invites WHERE expires <= now();
     DELETE FROM shares WHERE expires <= now();

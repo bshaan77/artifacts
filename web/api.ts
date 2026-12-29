@@ -12,6 +12,7 @@ export interface Revision {
   created: string;
   note: string;
   shared_until: string | null;
+  allow_comments?: boolean;
 }
 export interface Item {
   id: string;
@@ -29,16 +30,52 @@ export interface Item {
 export interface Artifact extends Item {
   versions: Revision[];
 }
-export type Point = { x: number; y: number; path?: number[]; tag?: string; dx?: number; dy?: number };
-export type Anchor = Point | { seconds: number } | { line: number } | { page: number };
+export type Point = {
+  x: number;
+  y: number;
+  path?: number[];
+  tag?: string;
+  dx?: number;
+  dy?: number;
+  quote?: string;
+  selector?: string;
+  label?: string;
+  width?: number;
+  height?: number;
+  viewport?: { width: number; height: number; scrollX: number; scrollY: number };
+};
+export type Anchor =
+  | Point
+  | { points: Point[] }
+  | { seconds: number }
+  | { line: number; quote?: string }
+  | { page: number }
+  | { quote: string; offset?: number };
+export const intents = {
+  comment: "Comment",
+  change: "Change",
+  fix: "Fix",
+  question: "Question",
+  approve: "Approval",
+};
+export const priorities = {
+  normal: "Normal",
+  suggestion: "Suggestion",
+  important: "Important",
+  blocking: "Blocking",
+};
+export type Feedback = { intent: keyof typeof intents; priority: keyof typeof priorities };
 export interface Message {
   id: string;
   name: string;
   body: string;
   created: string;
   agent: string | null;
+  guest: boolean;
 }
-export interface Thread {
+export interface Thread extends Feedback {
+  guest_thread: boolean;
+  resolved_version: number | null;
   id: string;
   version: number;
   resolved: boolean;
@@ -147,5 +184,8 @@ export function anchorName(anchor: Anchor | null) {
     return Math.floor(anchor.seconds / 60) + ":" + String(Math.floor(anchor.seconds % 60)).padStart(2, "0");
   if ("line" in anchor) return "Line " + anchor.line;
   if ("page" in anchor) return "Page " + anchor.page;
+  if ("points" in anchor) return anchor.points.length + " pins";
+  if ("quote" in anchor && anchor.quote) return "Quote";
+  if ("width" in anchor && anchor.width) return "Area";
   return "Pin";
 }

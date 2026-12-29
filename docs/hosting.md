@@ -19,9 +19,16 @@ Use a dedicated origin at the domain root. Keep the environment settings in your
 - **Members** in the avatar menu lets the administrator generate single-use invitations, revoke unused invitations and deactivate accounts. Each invitation lasts 48 hours. Deliver the link directly to the intended teammate.
 - **Connect agent** creates a personal bearer token. A token can read the owner's accessible files and discussions, publish and revise their work, change workspace visibility and comment on their behalf. Managing members, tokens and public links requires a browser session.
 - **Share** controls workspace access to all revisions. External links are independent. Changing workspace visibility leaves existing external links active. Revoke them on each shared revision when needed.
+- **View and comment** is optional for each seven-day external link. Guest names are self-reported. Anyone holding the link can download the file, start threads and see every reply on that link, including agent replies. They cannot resolve threads or read internal discussions. Replacing or revoking the link removes guest access. The workspace keeps its review history.
 - **Version history** lets an owner restore an old file as a new revision. A URL ending in `?v=2` opens a specific revision for a member. The base URL opens the latest revision.
 
 Browser sessions expire after 14 days. Deactivating an account revokes its sessions and tokens. This release uses local accounts with one administrator. It has no email delivery, password recovery flow, SSO, retention automation or per-team groups.
+
+## Live collaboration
+
+Run one app instance for live review. Server-sent events use the same origin and port as the app. Forward `X-Artifact-Link` and disable response buffering for paths ending in `/events`. Allow long-lived responses. The server sends 15-second heartbeats and renews streams after two minutes. Visible tabs also refresh every 30 seconds. Comments and versions persist in PostgreSQL. Presence is transient and local to one server process.
+
+Open the same version in two member accounts and move over the preview to test cursors. The cursor icon toggles sending and displaying presence in this browser. The preview sends positions and element geometry. Typing and other windows are outside the preview. Guest links receive only refresh signals for that share. Configure the proxy to allow short bursts of pointer updates. Guest comments have a separate 40-write per minute limit per source address as seen by Node, which may be shared behind a reverse proxy.
 
 ## Settings
 
@@ -58,6 +65,8 @@ docker compose start app
 ```
 
 Store both backups outside the checkout and protect them like the originals. Test a restore in a separate installation. Use `pg_restore` with the matching PostgreSQL version, restore the files under `/app/data` with ownership for the container's `node` user, and start the app.
+
+Upgrading from v0.1 preserves existing versions, authors and comments. Startup adds the review fields and keeps old links view-only. Older resolved threads have no recorded resolution version.
 
 For upgrades, back up first, check out the desired version and run `docker compose up --build -d`. Inspect `docker compose ps` and `/health`, then open and download an existing file. Use `docker compose down` to stop the stack while retaining data. Adding the volumes flag removes the stored workspace.
 

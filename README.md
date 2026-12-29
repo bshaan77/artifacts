@@ -2,8 +2,8 @@
 
 <h1 align="center">Artifacts</h1>
 
-<p align="center"><strong>A self-hosted review workspace for AI-generated files.</strong></p>
-<p align="center">Publish from an MCP client, collect feedback in the browser, and send your agent back for another pass.</p>
+<p align="center"><strong>Review AI-generated files with your team and your agents.</strong></p>
+<p align="center">Publish through MCP, point to what needs changing, and compare the next version at the same URL. Self-hosted and MIT licensed.</p>
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
@@ -14,11 +14,13 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
-![A reviewer pins a request for a 14-day view on a dashboard. An agent publishes v2 and replies, then the reviewer resolves the thread.](docs/review.gif)
+![The owner shares a dashboard, a guest marks the date picker, and a teammate and an MCP agent point at the page. The owner compares v1 and v2 and resolves the request.](docs/review.gif)
 
-A teammate opens your dashboard and pins a comment on the date selector. *Could we add a 14-day view for sprint reviews?*
+**“Can we add a 14-day view for sprint reviews?”** Jordan draws a box around the date picker. Maya points at a spike in the chart. You can see both comments and follow your agent's pointer as it checks the filter.
 
-Ask your agent to read the open comments and make the change. It can fetch the original HTML, publish v2 at the same URL and reply on the thread. Clicking the pin still takes the reviewer back to v1.
+Ask the agent to read the feedback and publish a revision. Choose **Compare** to see both versions side by side or drag the divider over the changes. The original comment stays on v1. Resolve it and the thread records the latest version at that moment.
+
+[See the full toolbar and live cursors](docs/workspace.png) · [Compare two versions](docs/compare.png) · [Watch the captioned demo](https://github.com/bshaan77/artifacts/releases/download/v0.2.0/Artifacts-v0.2.mp4)
 
 ## Quickstart
 
@@ -34,6 +36,7 @@ docker compose logs app
 1. Open [localhost:3840](http://localhost:3840). Use the setup code from the app logs to create the first administrator.
 2. Choose **Try an example** in the empty library. Click **Pin**, select a chart control and leave feedback.
 3. Open your avatar menu and choose **Members** to invite a teammate. In **Share**, change the artifact's workspace access to **Workspace** and copy the link.
+4. To try guest review, choose **Share → New link access → View and comment** and create a review link. Open **Preview as guest** to see exactly what a reviewer can access.
 
 The default stack listens on loopback. [Set up a team domain, HTTPS, storage and backups](docs/hosting.md) before inviting people on other machines.
 
@@ -43,15 +46,17 @@ Upload any file up to the configured limit (100 MiB by default). Every file supp
 
 | File | Browser review |
 | --- | --- |
-| Self-contained HTML apps and prototypes | Interact, switch viewport sizes and pin feedback to elements |
-| Images and animated GIFs | Place pins on the image |
+| Self-contained HTML apps and prototypes | Interact, test screen sizes, pin elements, draw areas, group pins or quote text |
+| Images and animated GIFs | Pin a point, select an area or group up to eight pins |
 | Video and audio | Jump to a comment's playback time |
 | PDFs | Browse and comment by page |
-| Source code, text and JSON | Pin comments to lines |
-| Markdown, CSV and TSV | Read rendered documents and tables |
+| Source code, text and JSON | Select a quote or click a line number |
+| Markdown, CSV and TSV | Read documents and tables, and quote Markdown text |
 | Other formats | Download the original and discuss the revision |
 
-**Private by default.** Workspace members can search shared files and comment. Only the owner can publish new versions, restore a previous version or manage sharing. An external link gives anyone holding it read-only access to one revision for seven days. The owner can revoke it early.
+**Private by default.** Workspace members can search shared files and comment. Only the owner can publish new versions, restore a previous version or manage sharing. External links allow viewing and downloading a single revision for seven days. Enable guest comments when creating a link. Everyone with that link can read its guest threads and replies. Workspace threads, cursors and other versions stay private. Replacing a link starts a fresh guest discussion.
+
+**Live review.** Open the same version in two member accounts to see each other's cursors. Click the live count to see who's reviewing and which version they're on. Use the cursor button to turn presence off. Agent reads, replies and publishes show recent activity. An agent can use `point_at_artifact` to show its exact focus. Only activity sent to Artifacts is visible.
 
 ## Connect an agent
 
@@ -71,7 +76,7 @@ Try asking your agent to do the following.
 
 > Build a self-contained HTML dashboard from these results. Publish it as “Growth dashboard” to my workspace and give me the review URL.
 
-> Read the open comments on “Growth dashboard”. Add the requested 14-day view, publish a new version at the same URL and reply to the reviewer. Leave the thread open for them to verify.
+> Read the open comments on “Growth dashboard”. Use `point_at_artifact` at the date picker while reviewing the request. Add the 14-day view, publish a new version at the same URL and reply to the reviewer. Leave the thread open for them to verify.
 
 ### Local files over stdio
 

@@ -189,6 +189,162 @@ test("publish, review and revise in an isolated workspace", { timeout: 240000 },
     }
   });
 
+  await t.test("guest reviews, annotations, live cursors and version comparison", async () => {
+    const guestRoute = "/shared/" + id + "/3/threads";
+    const share = route + "/versions/3/share";
+    const view = await json(owner, share, "POST");
+    function asGuest(link, path = "", data) {
+      return request("", guestRoute + path, data ? "POST" : "GET", data, {
+        "X-Artifact-Link": new URL(link).hash.slice(5),
+      });
+    }
+    const sample = { body: "Try a two-week view", name: "Jo" };
+    assert.equal((await asGuest(view.url)).status, 404);
+    assert.equal((await asGuest(view.url, "", sample)).status, 404);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 930 } });
+      const reviewer = await browser.newPage({ viewport: { width: 1440, height: 930 } });
+      const guest = await browser.newPage({ viewport: { width: 1440, height: 930 } });
+      for (const tab of [page, reviewer, guest]) tab.setDefaultTimeout(6500);
+      for (const [tab, cookie] of [
+        [page, owner],
+        [reviewer, member],
+      ]) {
+        await tab
+          .context()
+          .addCookies([{ url: base, name: "artifacts_session", value: cookie.split("=")[1] }]);
+        await tab.goto(file.url);
+        await tab.getByTitle("Live reviewers").waitFor();
+      }
+      const chart = (tab) => tab.frameLocator("iframe").frameLocator("iframe");
+      await chart(reviewer).getByText("30 days", { exact: true }).hover();
+      await page.locator(".pointer").getByText("maya", { exact: true }).waitFor();
+      await page.getByTitle("Toggle comments").click();
+      assert.equal(await page.locator("aside").isVisible(), false);
+      await page.getByTitle("Toggle comments").click();
+      await page.getByTitle("Share", { exact: true }).click();
+      await page.getByLabel("New link access").selectOption("review");
+      await page.getByText("Replace existing link").click();
+      const link = await page.getByText("Preview as guest").getAttribute("href");
+      await page.getByTitle("Close", { exact: true }).click();
+      await guest.goto(link);
+      await guest.getByText("No open comments").waitFor();
+      assert.equal(await guest.getByTitle("Live reviewers").count(), 0);
+      const box = await chart(guest).locator("#periods").boundingBox();
+      await guest.getByTitle("Draw an area").click();
+      await guest.mouse.move(box.x + 3, box.y + 2);
+      await guest.mouse.down();
+      await guest.mouse.move(box.x + box.width - 3, box.y + box.height - 2);
+      await guest.mouse.up();
+      await guest.getByText("Area · v3").waitFor();
+      await guest.getByLabel("Your name").fill("Jo");
+      await guest.getByLabel("Feedback type").selectOption("change");
+      await guest.getByLabel("Priority").selectOption("important");
+      await guest.getByPlaceholder("Add a comment…").fill(sample.body);
+      await guest.getByTitle("Send comment").click();
+      await page.getByText(sample.body, { exact: true }).waitFor();
+      await reviewer.getByText(sample.body, { exact: true }).waitFor();
+      const [item] = await call(client, "list_comments", { id });
+      assert.equal(item.messages[0].guest, true);
+      assert.equal(item.intent, "change");
+      assert.equal(item.priority, "important");
+      assert.ok(item.anchor.width > 0 && item.anchor.height > 0 && item.anchor.viewport.width > 0);
+      assert.equal((await asGuest(link, "/" + thread.id, sample)).status, 404);
+      assert.equal((await asGuest(link, "/" + item.id, { ...sample, resolved: true })).status, 403);
+      assert.equal((await asGuest(link, "", { ...sample, version: 1 })).status, 404);
+      assert.equal(
+        (await asGuest(link, "", { ...sample, anchor: { x: 0.9, y: 0, width: 0.5, height: 0.1 } })).status,
+        400,
+      );
+      await call(client, "point_at_artifact", {
+        id,
+        version: 3,
+        point: item.anchor,
+        activity: "Checking date range",
+      });
+      await page
+        .locator(".pointer")
+        .getByText(/Design assistant.*Checking date range/)
+        .waitFor();
+      assert.equal(await guest.locator(".pointer").count(), 0);
+      await call(client, "reply_to_comment", { id, thread_id: item.id, body: "Working on that." });
+      await guest.getByText("Working on that.").waitFor();
+      await guest.getByRole("button", { name: "Reply", exact: true }).click();
+      await guest.getByPlaceholder("Write a reply…").fill("Thanks!");
+      await guest.getByTitle("Send reply").click();
+      await page.getByText("Thanks!").waitFor();
+      const [visible] = await (await asGuest(link)).json();
+      assert.equal(visible.messages.length, 3);
+      assert.ok(!("author" in visible.messages[1]));
+
+      await page.getByTitle("Group pins").click();
+      const target = await chart(page).locator("#stats").boundingBox();
+      for (const f of [0.15, 0.45]) {
+        await page.mouse.click(target.x + target.width * f, target.y + 25);
+      }
+      await page.getByText("Done", { exact: true }).click();
+      await page.getByText("2 pins · v3").waitFor();
+      await page.getByPlaceholder("Add a comment…").fill("Workspace only");
+      await page.getByTitle("Send comment").click();
+      await page.getByText("Workspace only", { exact: true }).waitFor();
+      const internal = (await call(client, "list_comments", { id })).find((t) => !t.guest_thread);
+      assert.equal(internal.anchor.points.length, 2);
+      assert.equal((await (await asGuest(link)).json()).length, 1);
+      await page.getByTitle("Quote selected text").click();
+      const heading = await chart(page).locator("h1").boundingBox();
+      await page.mouse.move(heading.x + 2, heading.y + 16);
+      await page.mouse.down();
+      await page.mouse.move(heading.x + heading.width - 1, heading.y + 16, { steps: 8 });
+      await page.mouse.up();
+      await page.getByText("Quote · v3").waitFor();
+      await page.getByPlaceholder("Add a comment…").fill("Keep this draft");
+      await call(client, "publish_artifact", { ...inputs, base_version: 3 });
+      await reviewer.locator(".version").filter({ hasText: "v4" }).waitFor();
+      await page.getByText("Go to latest (v4)").waitFor();
+      assert.equal(await page.getByPlaceholder("Add a comment…").inputValue(), "Keep this draft");
+      await page.getByTitle("Send comment").click();
+      await page.getByText("Keep this draft", { exact: true }).waitFor();
+      const quote = (await call(client, "list_comments", { id })).find((t) => t.anchor?.quote);
+      assert.equal(quote.version, 3);
+      assert.match(quote.anchor.quote, /rowth/);
+      await call(client, "resolve_comment", { id, thread_id: item.id, resolved: true });
+      await guest.getByText("No open comments").waitFor();
+      assert.equal((await (await asGuest(link)).json())[0].resolved_version, null);
+      const resolved = (await call(client, "list_comments", { id, open_only: false })).find(
+        (t) => t.id === item.id,
+      );
+      assert.equal(resolved.resolved_version, 4);
+      await page.getByTitle("Compare versions").click();
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .locator(".compare-pane")
+        .last()
+        .frameLocator("iframe")
+        .frameLocator("iframe")
+        .getByText("Year to date")
+        .waitFor();
+      assert.equal(await dialog.getByLabel("Before version").inputValue(), "3");
+      await dialog.getByText("Overlay").click();
+      await dialog.getByRole("slider").press("ArrowRight");
+      assert.equal(await dialog.getByRole("slider").inputValue(), "51");
+      await dialog.getByLabel("Before version", { exact: true }).selectOption("1");
+      await page.getByTitle("Close comparison").click();
+      const replacement = await json(owner, share, "POST", { allow_comments: true });
+      await guest.getByText("This link is unavailable or has expired.").waitFor();
+      assert.equal((await asGuest(link, "", sample)).status, 404);
+      assert.deepEqual(await (await asGuest(replacement.url)).json(), []);
+      assert.equal((await asGuest(replacement.url, "/" + item.id, sample)).status, 404);
+      await json(owner, share, "DELETE");
+      assert.equal((await asGuest(replacement.url)).status, 404);
+      await json(owner, route, "PATCH", { visibility: "private" });
+      await reviewer.getByText("Artifact or revision unavailable.").waitFor();
+      assert.equal((await request(member, route + "/presence", "POST", { version: 4 })).status, 404);
+    } finally {
+      await browser.close();
+    }
+  });
+
   const [credential] = await json(owner, "/auth/tokens");
   await json(owner, "/auth/tokens/" + credential.id, "DELETE");
   const revoked = await request("", route, "GET", undefined, { Authorization: "Bearer " + token });
