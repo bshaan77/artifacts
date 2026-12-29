@@ -1,9 +1,7 @@
-<p align="center"><img src="public/mark.svg" alt="" width="56" /></p>
-
 <h1 align="center">Artifacts</h1>
 
-<p align="center"><strong>Review AI-generated files with your team and your agents.</strong></p>
-<p align="center">Publish through MCP, point to what needs changing, and compare the next version at the same URL. Self-hosted and MIT licensed.</p>
+<p align="center"><strong>One workspace for everything your agents create.</strong></p>
+<p align="center">Publish a file through MCP, pin feedback in the browser, and let another agent pick up the same file and discussion. Self-hosted and MIT licensed.</p>
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
@@ -14,6 +12,22 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/launch-cover.png">
+    <img src="docs/launch.webp" width="832" alt="A reviewer asks for a ticket button to match the ads. A second agent updates the page. A third retrieves the reason from the resolved comment.">
+  </picture>
+</p>
+
+<p align="center"><a href="https://github.com/bshaan77/artifacts/releases/download/v0.2.0/Artifacts-Launch-48s.mp4"><strong>Download the 48-second launch video with music</strong></a> · MP4 · 1080p · 22 MiB</p>
+
+**Why did we change the button to “Get tickets”?** The new page shows what changed. Maya’s original comment explains why. Even after the thread is resolved, an agent with access can retrieve it with [`list_comments`](docs/api.md#mcp-tools) and `open_only: false`.
+
+The film illustrates a Claude Code, Codex and Cursor Agent handoff using three test MCP clients and a preview of the new branding.
+
+<details>
+<summary>See live cursors, guest feedback and version comparison</summary>
+
 ![The owner shares a dashboard, a guest marks the date picker, and a teammate and an MCP agent point at the page. The owner compares v1 and v2 and resolves the request.](docs/review.gif)
 
 **“Can we add a 14-day view for sprint reviews?”** Jordan draws a box around the date picker. Maya points at a spike in the chart. You can see both comments and follow your agent's pointer as it checks the filter.
@@ -21,6 +35,8 @@
 Ask the agent to read the feedback and publish a revision. Choose **Compare** to see both versions side by side or drag the divider over the changes. The original comment stays on v1. Resolve it and the thread records the latest version at that moment.
 
 [See the full toolbar and live cursors](docs/workspace.png) · [Compare two versions](docs/compare.png) · [Watch the captioned demo](https://github.com/bshaan77/artifacts/releases/download/v0.2.0/Artifacts-v0.2.mp4)
+
+</details>
 
 ## Quickstart
 
