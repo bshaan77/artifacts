@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { handoff } from "./handoff.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -65,6 +66,12 @@ test("publish, review and revise in an isolated workspace", { timeout: 240000 },
     }),
   );
   t.after(() => client.close());
+
+  await client.listTools();
+  assert.equal((await json(owner, "/auth/tokens"))[0].last_used, null);
+  await t.test("hand off a private file between accounts and transports", async (t) =>
+    handoff(t, { owner, member, base, client, token, request, json, join, call }),
+  );
 
   const original = readFileSync("public/example.html", "utf8");
   const file = await call(client, "publish_artifact", {
@@ -346,6 +353,7 @@ test("publish, review and revise in an isolated workspace", { timeout: 240000 },
   });
 
   const [credential] = await json(owner, "/auth/tokens");
+  assert.ok(credential.last_used);
   await json(owner, "/auth/tokens/" + credential.id, "DELETE");
   const revoked = await request("", route, "GET", undefined, { Authorization: "Bearer " + token });
   assert.equal(revoked.status, 401);
