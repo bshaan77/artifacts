@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { z } from "zod";
 import { anchor, intent, priority } from "./annotations.js";
-import { db, HttpError } from "./db.js";
+import { HttpError } from "./db.js";
 import type { User } from "./auth.js";
 
 export const version = z.coerce.number().int().positive().max(2147483647);
@@ -17,8 +17,8 @@ export const reply = z
   .refine((input) => !!input.body || input.resolved !== undefined, "Write a reply or set a resolution.");
 export const guestName = z.string().trim().min(1).max(60);
 
-export async function listThreads(id: string, openOnly: boolean, reviewId?: string) {
-  const result = await db.query(
+export async function listThreads(client: pg.PoolClient, id: string, openOnly: boolean, reviewId?: string) {
+  const result = await client.query(
     `SELECT t.id, t.version, t.anchor, t.resolved, t.created, t.intent, t.priority,
       t.review_id IS NOT NULL AS guest_thread,
       CASE WHEN $3::uuid IS NULL THEN t.resolved_version END AS resolved_version,

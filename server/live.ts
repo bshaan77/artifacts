@@ -1,7 +1,7 @@
 import type { Response } from "express";
 
 import type { User } from "./auth.js";
-import { hash } from "./db.js";
+import { db, hash } from "./db.js";
 
 // Files and threads always go through the normal access checks.
 // Only authenticated document viewers receive transient pointer events.
@@ -37,19 +37,31 @@ export function stream(res: Response, topics: string[], expires?: Date) {
   });
 }
 
+// Skip a backed-up connection. The browser refreshes periodically and presence is transient.
 export function notify(topic: string) {
   for (const res of subscribers.get(topic) ?? []) {
     if (!res.writableEnded && !res.writableNeedDrain) res.write("data: change\n\n");
   }
 }
 
-export function changed(item: { id: string; author: string; visibility: string }) {
+export async function changed(item: { id: string; author: string; visibility: string }) {
   notify(item.id);
-  notify(item.visibility === "workspace" ? "workspace" : "library/" + item.author);
+  if (item.visibility === "workspace") return notify("workspace");
+  notify("library/" + item.author);
+  if (!subscribers.has("workspace")) return;
+  try {
+    const { rows } = await db.query("SELECT user_id FROM artifact_editors WHERE artifact=$1", [item.id]);
+    for (const { user_id } of rows) notify("library/" + user_id);
+  } catch {
+    // The write already committed. Libraries also refresh periodically.
+    console.warn("Could not notify editor libraries.");
+  }
 }
 
-export function disconnect(topic: string) {
-  for (const res of subscribers.get(topic) ?? []) res.end();
+export function disconnect(topic: string, userId?: string) {
+  for (const res of subscribers.get(topic) ?? []) {
+    if (!userId || res.locals.user.id === userId) res.end();
+  }
 }
 
 export function presence(id: string, user: User, version: number, activity: string, point?: object) {
