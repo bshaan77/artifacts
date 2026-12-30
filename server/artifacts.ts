@@ -12,6 +12,8 @@ import { cursor } from "./annotations.js";
 import { changed, notify, stream, presence, disconnect } from "./live.js";
 import { comment, guestName, listThreads, reply, respond, startThread, version } from "./discussion.js";
 import { authenticate } from "./auth.js";
+import { access, canEdit, lockEditor, lockReader, missing } from "./access.js";
+import { memory } from "./memory.js";
 
 const visibility = z.enum(["workspace", "private"]);
 const title = z.string().trim().min(1).max(160);
@@ -20,23 +22,24 @@ const upload = multer({
   dest: tmpdir(),
   limits: { fileSize: maxBytes, files: 1, fields: 6, fieldSize: 2048 },
 });
-const missing = () => new HttpError(404, "Artifact or revision unavailable.");
-const header = `SELECT a.id, a.title, a.author, u.name, a.visibility,
+const header = `SELECT a.id, a.title, a.author, u.name, a.visibility, ${canEdit} AS can_edit,
   a.current_version AS version, a.updated, v.filename, v.size::float8 AS size,
   (SELECT count(*)::int FROM threads WHERE artifact=a.id AND NOT resolved) AS open
   FROM artifacts a JOIN users u ON u.id=a.author
   JOIN versions v ON v.artifact=a.id AND v.version=a.current_version`;
-const access = "(a.author=$1 OR a.visibility='workspace')";
 const url = (id: string) => origin + "/a/" + id;
+
+function requireOwner(item: { author: string }, userId: string) {
+  if (item.author !== userId) throw new HttpError(403, "Only the owner can make this change.");
+}
 
 async function getArtifact(res: Response, id: string, owner = false) {
   const item = (
     await db.query(`${header} WHERE ${access} AND a.id=$2`, [res.locals.user.id, z.uuid().parse(id)])
   ).rows[0];
   if (!item) throw missing();
-  if (owner && item.author !== res.locals.user.id)
-    throw new HttpError(403, "Only the owner can make this change.");
-  return { ...item, url: url(id) };
+  if (owner) requireOwner(item, res.locals.user.id);
+  return { ...item, url: url(item.id) };
 }
 
 async function download(res: Response, row: { storage_key: string; filename: string; size: number }) {
@@ -58,32 +61,38 @@ const guestLimit = rateLimit({
 const shareTopic = (id: string, n: number) => `share/${id}/${n}`;
 function linkParams(req: Request) {
   return [
-    z.uuid().parse(req.params.id),
+    z.uuid().parse(req.params.id).toLowerCase(),
     version.parse(req.params.version),
     hash(req.get("X-Artifact-Link") || ""),
   ] as const;
 }
 shared.get("/:id/:version{/:action}", async (req, res) => {
   const [id, n, digest] = linkParams(req);
-  const { rows } = await db.query(
-    `SELECT v.storage_key, a.title, v.filename, v.size::float8 AS size, v.version,
-    s.allow_comments,s.review_id,s.expires FROM shares s JOIN versions v USING(artifact,version)
-    JOIN artifacts a ON a.id=s.artifact WHERE s.artifact=$1 AND s.version=$2
-    AND s.digest=$3 AND s.expires>now()`,
-    [id, n, digest],
-  );
-  const row = rows[0];
-  if (!row) throw missing();
-  const { storage_key, review_id, ...snapshot } = row;
   const { action } = req.params;
+  const row = await transaction(async (client) => {
+    // Hold the link through subscription or thread retrieval so rotation cannot slip between checks.
+    const { rows } = await client.query(
+      `SELECT v.storage_key, a.title, v.filename, v.size::float8 AS size, v.version,
+      s.allow_comments,s.review_id,s.expires FROM shares s JOIN versions v USING(artifact,version)
+      JOIN artifacts a ON a.id=s.artifact WHERE s.artifact=$1 AND s.version=$2
+      AND s.digest=$3 AND s.expires>now() FOR SHARE OF s`,
+      [id, n, digest],
+    );
+    const link = rows[0];
+    if (!link) throw missing();
+    if (action === "events") {
+      const topics = [shareTopic(id, n)];
+      if (link.allow_comments) topics.push("review/" + link.review_id);
+      return stream(res, topics, link.expires);
+    }
+    if (action === "threads" && link.allow_comments) return listThreads(client, id, false, link.review_id);
+    if (action && action !== "file") throw missing();
+    return link;
+  });
+  if (action === "events") return;
+  if (action === "threads") return res.json(row);
   if (action === "file") return download(res, row);
-  if (action === "events") {
-    const topics = [shareTopic(id, n)];
-    if (row.allow_comments) topics.push("review/" + review_id);
-    return stream(res, topics, row.expires);
-  }
-  if (action === "threads" && row.allow_comments) return res.json(await listThreads(id, false, review_id));
-  if (action) throw missing();
+  const { storage_key, review_id, ...snapshot } = row;
   res.json(snapshot);
 });
 
@@ -113,13 +122,14 @@ shared.post("/:id/:version/threads{/:thread}", guestLimit, async (req, res) => {
     }
     return { ...share, thread };
   });
-  changed({ id, ...result });
+  await changed({ id, ...result });
   notify("review/" + result.review_id);
   res.status(req.params.thread ? 200 : 201).json({ id: result.thread });
 });
 
 export const artifacts = Router();
 artifacts.use(authenticate);
+artifacts.use(memory);
 artifacts.get("/", async (req, res) => {
   const query = z.string().max(160).default("").parse(req.query.q);
   const page = z.coerce.number().int().min(0).default(0).parse(req.query.page);
@@ -136,11 +146,18 @@ artifacts.get("/", async (req, res) => {
   });
 });
 
-artifacts.get("/events", (_req, res) => stream(res, ["workspace", "library/" + res.locals.user.id]));
+artifacts.get("/events", (_req, res) => {
+  const { user, sessionExpiry } = res.locals;
+  stream(res, ["workspace", "library/" + user.id, "sessions/" + user.id], sessionExpiry);
+});
 artifacts.get("/:id/events", async (req, res) => {
-  const { id } = await getArtifact(res, req.params.id);
-  if (res.locals.user.agent) throw new HttpError(403, "A browser session is required.");
-  stream(res, [id, "sessions/" + res.locals.user.id], res.locals.sessionExpiry);
+  const { user, sessionExpiry } = res.locals;
+  if (user.agent) throw new HttpError(403, "A browser session is required.");
+  // Subscribe before releasing the lock so revocation cannot miss this stream.
+  await transaction(async (client) => {
+    const { id } = await lockReader(client, req.params.id, user.id);
+    stream(res, [id, "sessions/" + user.id], sessionExpiry);
+  });
 });
 
 const pointerLimit = rateLimit({
@@ -151,7 +168,7 @@ const pointerLimit = rateLimit({
 });
 artifacts.post("/:id/presence", pointerLimit, async (req, res) => {
   const user = res.locals.user;
-  const id = z.uuid().parse(req.params.id);
+  const id = z.uuid().parse(req.params.id).toLowerCase();
   const input = z
     .object({ version, point: cursor.optional(), activity: z.string().trim().min(1).max(64).optional() })
     .parse(req.body);
@@ -164,25 +181,86 @@ artifacts.post("/:id/presence", pointerLimit, async (req, res) => {
   res.json({ ok: true });
 });
 
+artifacts.use("/:id/editors", (_req, res, next) => {
+  if (res.locals.user.agent) throw new HttpError(403, "Manage editors in the browser.");
+  next();
+});
+artifacts.get("/:id/editors", async (req, res) => {
+  const { id } = await getArtifact(res, req.params.id, true);
+  const { rows } = await db.query(
+    `SELECT u.id,u.name,u.email,u.active FROM artifact_editors e JOIN users u ON u.id=e.user_id
+     WHERE e.artifact=$1 ORDER BY u.name,u.email`,
+    [id],
+  );
+  res.json(rows);
+});
+
+artifacts.post("/:id/editors", async (req, res) => {
+  const owner = res.locals.user.id;
+  const { id, member } = await transaction(async (client) => {
+    const item = await lockEditor(client, req.params.id, owner);
+    requireOwner(item, owner);
+    const email = z.string().trim().pipe(z.email().max(254).toLowerCase()).parse(req.body.email);
+    const { rows } = await client.query(
+      "SELECT id,name,email,active FROM users WHERE email=$1 AND active FOR SHARE",
+      [email],
+    );
+    const member = rows[0];
+    if (!member) throw new HttpError(404, "No active member has this email.");
+    if (member.id === owner) throw new HttpError(400, "The owner already has edit access.");
+    const inserted = await client.query(
+      "INSERT INTO artifact_editors(artifact,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING",
+      [item.id, member.id],
+    );
+    if (!inserted.rowCount) throw new HttpError(409, "This member is already an editor.");
+    return { id: item.id, member };
+  });
+  notify("library/" + member.id);
+  notify(id);
+  res.status(201).json(member);
+});
+
+artifacts.delete("/:id/editors/:userId", async (req, res) => {
+  const owner = res.locals.user.id;
+  const { id, userId } = await transaction(async (client) => {
+    const item = await lockEditor(client, req.params.id, owner);
+    requireOwner(item, owner);
+    const removed = await client.query(
+      "DELETE FROM artifact_editors WHERE artifact=$1 AND user_id=$2 RETURNING user_id",
+      [item.id, z.uuid().parse(req.params.userId)],
+    );
+    if (!removed.rowCount) throw new HttpError(404, "Editor unavailable.");
+    return { id: item.id, userId: removed.rows[0].user_id };
+  });
+  disconnect(id, userId);
+  notify("library/" + userId);
+  notify(id);
+  res.json({ ok: true });
+});
+
 artifacts.get("/:id", async (req, res) => {
   const item = await getArtifact(res, req.params.id);
   const revisions = await db.query(
     `SELECT v.version,v.filename,v.size::float8 AS size,v.note,v.created,
-    s.expires AS shared_until,s.allow_comments FROM versions v LEFT JOIN shares s USING(artifact,version)
-    WHERE v.artifact=$1 ORDER BY v.version DESC`,
-    [item.id],
+    v.published_by,p.name AS publisher,v.agent,s.expires AS shared_until,s.allow_comments
+    FROM versions v JOIN users p ON p.id=v.published_by LEFT JOIN shares s USING(artifact,version)
+    JOIN artifacts a ON a.id=v.artifact WHERE ${access} AND a.id=$2 AND v.version<=$3
+    ORDER BY v.version DESC`,
+    [res.locals.user.id, item.id, item.version],
   );
+  if (!revisions.rowCount) throw missing();
   res.json({ ...item, versions: revisions.rows });
 });
 
 artifacts.get("/:id/versions/:version/file", async (req, res) => {
-  const { id } = await getArtifact(res, req.params.id);
-  const file = await db.query("SELECT * FROM versions WHERE artifact=$1 AND version=$2", [
-    id,
-    version.parse(req.params.version),
-  ]);
-  if (file.rows[0] && res.locals.user.agent) presence(id, res.locals.user, file.rows[0].version, "Read file");
-  await download(res, file.rows[0]);
+  const user = res.locals.user;
+  const { rows } = await db.query(
+    `SELECT v.* FROM versions v JOIN artifacts a ON a.id=v.artifact
+     WHERE ${access} AND a.id=$2 AND v.version=$3`,
+    [user.id, z.uuid().parse(req.params.id), version.parse(req.params.version)],
+  );
+  if (rows[0] && user.agent) presence(rows[0].artifact, user, rows[0].version, "Read file");
+  await download(res, rows[0]);
 });
 
 async function publish(res: Response, file: Express.Multer.File | undefined, fields: unknown, id?: string) {
@@ -202,16 +280,19 @@ async function publish(res: Response, file: Express.Multer.File | undefined, fie
       })
       .parse(fields);
     const user = res.locals.user;
-    if (id) await getArtifact(res, id, true);
+    if (id && !(await getArtifact(res, id)).can_edit)
+      throw new HttpError(403, "Only the owner or an editor can make this change.");
     await store(key, file);
     const saved = await transaction(async (client) => {
       let item;
       if (id) {
+        // Uploading to storage can take time. Check the grant again under the row lock.
+        await lockEditor(client, id, user.id);
         const updated = await client.query(
           `UPDATE artifacts SET current_version=current_version+1, updated=now()
-          WHERE id=$1 AND author=$2 AND current_version=$3
-          RETURNING id, visibility, current_version AS version`,
-          [id, user.id, input.baseVersion],
+          WHERE id=$1 AND current_version=$2
+          RETURNING id, author, visibility, current_version AS version`,
+          [id, input.baseVersion],
         );
         if (!updated.rowCount)
           throw new HttpError(409, "Another version was published. Refresh before updating.");
@@ -220,24 +301,31 @@ async function publish(res: Response, file: Express.Multer.File | undefined, fie
         item = (
           await client.query(
             `INSERT INTO artifacts(author,title,visibility) VALUES ($1,$2,$3)
-          RETURNING id, visibility, current_version AS version`,
+          RETURNING id, author, visibility, current_version AS version`,
             [user.id, input.title || filename, input.visibility],
           )
         ).rows[0];
       }
       await client.query(
-        `INSERT INTO versions(artifact,version,filename,size,storage_key,note)
-        VALUES ($1,$2,$3,$4,$5,$6)`,
-        [item.id, item.version, filename, file.size, key, input.note],
+        `INSERT INTO versions(artifact,version,filename,size,storage_key,note,published_by,agent)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [item.id, item.version, filename, file.size, key, input.note, user.id, user.agent],
       );
-      return { ...item, url: url(item.id) };
+      return {
+        ...item,
+        url: url(item.id),
+        can_edit: true,
+        published_by: user.id,
+        publisher: user.name,
+        agent: user.agent,
+      };
     }).catch(async (error) => {
       // A failed commit can have an ambiguous result. Check before removing the file.
       const existing = await db.query("SELECT 1 FROM versions WHERE storage_key=$1", [key]);
       if (!existing.rowCount) await remove(key);
       throw error;
     });
-    changed({ ...saved, author: user.id });
+    await changed(saved);
     if (user.agent) presence(saved.id, user, saved.version, "Published");
     res.status(201).json(saved);
   } finally {
@@ -250,9 +338,11 @@ artifacts.post("/:id/versions", upload.single("file"), (req, res) =>
   publish(res, req.file, req.body, String(req.params.id)),
 );
 artifacts.post("/:id/versions/:version/restore", async (req, res) => {
-  const item = await getArtifact(res, req.params.id, true);
+  const user = res.locals.user;
   const source = version.parse(req.params.version);
-  const result = await transaction(async (client) => {
+  const { item, revision } = await transaction(async (client) => {
+    const item = await lockEditor(client, req.params.id, user.id);
+    requireOwner(item, user.id);
     const updated = await client.query(
       `UPDATE artifacts SET current_version=current_version+1, updated=now()
       WHERE id=$1 AND current_version=$2 RETURNING current_version`,
@@ -261,29 +351,33 @@ artifacts.post("/:id/versions/:version/restore", async (req, res) => {
     if (!updated.rowCount) throw new HttpError(409, "Refresh to see the latest version.");
     const revision = updated.rows[0].current_version;
     const inserted = await client.query(
-      `INSERT INTO versions(artifact,version,filename,size,storage_key,note)
-      SELECT artifact,$3,filename,size,storage_key,$4 FROM versions WHERE artifact=$1 AND version=$2`,
-      [item.id, source, revision, "Restored from v" + source],
+      `INSERT INTO versions(artifact,version,filename,size,storage_key,note,published_by,agent)
+      SELECT artifact,$3,filename,size,storage_key,$4,$5,$6 FROM versions WHERE artifact=$1 AND version=$2`,
+      [item.id, source, revision, "Restored from v" + source, user.id, user.agent],
     );
     if (!inserted.rowCount) throw missing();
-    return revision;
+    return { item, revision };
   });
-  changed(item);
-  res.json({ version: result });
+  await changed(item);
+  res.json({ version: revision });
 });
 
 artifacts.patch("/:id", async (req, res) => {
-  const item = await getArtifact(res, req.params.id, true);
-  const { id } = item;
+  const owner = res.locals.user.id;
   const changes = z.object({ title: title.optional(), visibility: visibility.optional() }).parse(req.body);
-  await db.query(
-    `UPDATE artifacts SET title=coalesce($2,title), visibility=coalesce($3,visibility)
-    WHERE id=$1`,
-    [id, changes.title, changes.visibility],
-  );
-  changed(item);
-  if (changes.visibility === "private") disconnect(id);
-  if (changes.visibility === "workspace" && item.visibility === "private") notify("workspace");
+  const item = await transaction(async (client) => {
+    const item = await lockEditor(client, req.params.id, owner);
+    requireOwner(item, owner);
+    await client.query(
+      `UPDATE artifacts SET title=coalesce($2,title), visibility=coalesce($3,visibility)
+      WHERE id=$1`,
+      [item.id, changes.title, changes.visibility],
+    );
+    return item;
+  });
+  if (changes.visibility === "private" && item.visibility === "workspace") disconnect(item.id);
+  if (changes.visibility === "workspace") item.visibility = "workspace";
+  await changed(item);
   res.json({ ok: true });
 });
 
@@ -302,7 +396,7 @@ artifacts.post("/:id/versions/:version/share", async (req, res) => {
   );
   if (!result.rowCount) throw missing();
   notify(id);
-  notify(shareTopic(id, n));
+  disconnect(shareTopic(id, n));
   res.json({ url: `${origin}/s/${id}/${n}#key=${code}` });
 });
 artifacts.delete("/:id/versions/:version/share", async (req, res) => {
@@ -311,36 +405,44 @@ artifacts.delete("/:id/versions/:version/share", async (req, res) => {
   const n = version.parse(req.params.version);
   await db.query("DELETE FROM shares WHERE artifact=$1 AND version=$2", [id, n]);
   notify(id);
-  notify(shareTopic(id, n));
+  disconnect(shareTopic(id, n));
   res.json({ ok: true });
 });
 
 artifacts.get("/:id/threads", async (req, res) => {
-  const { id, version } = await getArtifact(res, req.params.id);
-  if (res.locals.user.agent) presence(id, res.locals.user, version, "Read comments");
-  res.json(await listThreads(id, req.query.open === "true"));
+  const user = res.locals.user;
+  const { item, threads } = await transaction(async (client) => {
+    const item = await lockReader(client, req.params.id, user.id);
+    const threads = await listThreads(client, item.id, req.query.open === "true");
+    return { item, threads };
+  });
+  if (user.agent) presence(item.id, user, item.current_version, "Read comments");
+  res.json(threads);
 });
 
 artifacts.post("/:id/threads", async (req, res) => {
-  const item = await getArtifact(res, req.params.id);
+  const user = res.locals.user;
   const input = comment.extend({ version }).parse(req.body);
-  const thread = await transaction((client) =>
-    startThread(client, item.id, input.version, { user: res.locals.user }, input),
-  );
-  changed(item);
+  const { item, thread } = await transaction(async (client) => {
+    const item = await lockReader(client, req.params.id, user.id);
+    const thread = await startThread(client, item.id, input.version, { user }, input);
+    return { item, thread };
+  });
+  await changed(item);
   res.status(201).json({ id: thread });
 });
 
 artifacts.post("/:id/threads/:thread", async (req, res) => {
-  const item = await getArtifact(res, req.params.id);
+  const user = res.locals.user;
   const input = reply.parse(req.body);
   const thread = z.uuid().parse(req.params.thread);
-  const reviewId = await transaction((client) =>
-    respond(client, item.id, thread, { user: res.locals.user }, input),
-  );
-  changed(item);
-  if (res.locals.user.agent)
-    presence(item.id, res.locals.user, item.version, input.body ? "Replied" : "Updated feedback");
+  const { item, reviewId } = await transaction(async (client) => {
+    const item = await lockReader(client, req.params.id, user.id);
+    const reviewId = await respond(client, item.id, thread, { user }, input);
+    return { item, reviewId };
+  });
+  await changed(item);
+  if (user.agent) presence(item.id, user, item.current_version, input.body ? "Replied" : "Updated feedback");
   if (reviewId) notify("review/" + reviewId);
   res.json({ ok: true });
 });

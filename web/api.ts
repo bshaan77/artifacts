@@ -20,6 +20,7 @@ export interface Item {
   title: string;
   name: string;
   author: string;
+  can_edit: boolean;
   updated: string;
   visibility: "workspace" | "private";
   filename: string;
@@ -28,7 +29,7 @@ export interface Item {
   open: number;
 }
 export interface Artifact extends Item {
-  versions: Revision[];
+  versions: (Revision & { publisher: string; published_by: string; agent: string | null })[];
 }
 export type Point = {
   x: number;
@@ -112,6 +113,15 @@ export async function api<T = unknown>(path: string, method?: string, data?: obj
   return (await request(path, method, data)).json();
 }
 export const post = <T = unknown>(path: string, data?: object) => api<T>(path, "POST", data);
+
+export function isLocalUrl(url: string) {
+  const host = new URL(url).hostname.replace(/\.$/, "");
+  return (
+    ["localhost", "0.0.0.0", "[::1]"].includes(host) ||
+    host.endsWith(".localhost") ||
+    /^127(\.\d+){3}$/.test(host)
+  );
+}
 
 export function ago(date: string) {
   const minutes = (Date.now() - new Date(date).getTime()) / 60000;

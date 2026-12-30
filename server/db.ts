@@ -92,6 +92,29 @@ export async function initialize() {
     ALTER TABLE threads ADD COLUMN IF NOT EXISTS resolved_version integer;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS guest_name text;
     ALTER TABLE messages ALTER COLUMN author DROP NOT NULL;
+    ALTER TABLE credentials ADD COLUMN IF NOT EXISTS last_used timestamptz;
+    ALTER TABLE versions ADD COLUMN IF NOT EXISTS published_by uuid REFERENCES users;
+    ALTER TABLE versions ADD COLUMN IF NOT EXISTS agent text;
+    -- Prior to v0.3 only an owner could create a revision. Agent labels were not recorded.
+    UPDATE versions v SET published_by=a.author FROM artifacts a
+      WHERE a.id=v.artifact AND v.published_by IS NULL;
+    ALTER TABLE versions ALTER COLUMN published_by SET NOT NULL;
+    CREATE TABLE IF NOT EXISTS artifact_editors (
+      artifact uuid NOT NULL REFERENCES artifacts ON DELETE CASCADE,
+      user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+      PRIMARY KEY (artifact, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS editor_files ON artifact_editors(user_id, artifact);
+    CREATE TABLE IF NOT EXISTS artifact_memory (
+      artifact uuid NOT NULL, revision integer NOT NULL CHECK (revision > 0),
+      version integer NOT NULL,
+      purpose text NOT NULL, constraints text NOT NULL,
+      decisions jsonb NOT NULL, sources text NOT NULL,
+      author uuid NOT NULL REFERENCES users, agent text,
+      created timestamptz NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (artifact, revision),
+      FOREIGN KEY (artifact, version) REFERENCES versions ON DELETE CASCADE
+    );
     DELETE FROM credentials WHERE expires <= now();
     DELETE FROM invites WHERE expires <= now();
     DELETE FROM shares WHERE expires <= now();

@@ -1,0 +1,93 @@
+.editors,
+.editors form,
+.memory,
+.memory-contents,
+.memory .reconcile,
+.memory fieldset,
+.memory .memory-field,
+.memory .decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.editors {
+  border-block: 1px solid var(--line);
+  padding-block: 16px;
+  gap: 10px;
+}
+.editors form,
+.memory .memory-field,
+.memory .decision {
+  gap: 7px;
+}
+.editors form button {
+  height: 41px;
+}
+.memory .notice {
+  padding: 12px;
+  color: var(--pine);
+}
+.memory .row {
+  flex-wrap: wrap;
+}
+.memory-contents p,
+.memory-contents b {
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.memory-contents h3 {
+  margin-bottom: 4px;
+}
+.memory .decision {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+}
+.memory-contents .decision {
+  gap: 3px;
+  margin-top: 10px;
+}
+.memory-contents .decision p {
+  color: var(--muted);
+}
+.memory fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.memory details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.memory summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.memory summary small {
+  margin-left: 16px;
+}
+.memory details .memory-contents {
+  margin-top: 12px;
+}
+.memory .reconcile {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 14px;
+  gap: 9px;
+}
+@media (max-width: 410px) {
+  .editors form .row {
+    flex-wrap: wrap;
+  }
+  .editors form button {
+    width: 100%;
+  }
+  .memory .row button {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .memory .row button:not(.icon) svg {
+    display: none;
+  }
+}

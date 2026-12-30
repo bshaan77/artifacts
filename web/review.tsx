@@ -19,10 +19,12 @@ import {
   Link2,
   Columns2,
   Globe,
+  NotebookText,
 } from "lucide-react";
 import {
   ago,
   api,
+  isLocalUrl,
   post,
   type Anchor,
   type Feedback,
@@ -42,6 +44,9 @@ import { useLive } from "./live.js";
 import { createRoom, LiveControls } from "./presence.js";
 import { Compare } from "./compare.js";
 import { Preview } from "./preview.js";
+import { Editors } from "./editors.js";
+import { Memory } from "./memory.js";
+import "./handoff.css";
 
 function Sharing({
   item,
@@ -65,27 +70,47 @@ function Sharing({
       <label>
         Workspace access
         <select
+          aria-label="Workspace access"
+          aria-describedby="access-hint"
           value={item.visibility}
           disabled={busy}
           onChange={(e) => {
             const visibility = e.currentTarget.value;
+            if (
+              visibility === "workspace" &&
+              !confirm(
+                "Let every workspace member read all versions, memory history and comments on this artifact?",
+              )
+            )
+              return;
             run(async () => {
               await api(path, "PATCH", { visibility });
               await refresh();
             });
           }}
         >
-          <option value="private">Private · Only me</option>
-          <option value="workspace">Workspace · Everyone can view and comment</option>
+          <option value="private">Private · You and editors</option>
+          <option value="workspace">Workspace · View and comment</option>
         </select>
+        <small id="access-hint">
+          Members with access can read every file version and memory revision. Changing visibility keeps named
+          editors and guest links.
+        </small>
       </label>
+      <Editors item={item} refresh={refresh} />
       <label>
-        Latest version
+        Latest version for members with access
         <CopyField value={item.url} />
+        {isLocalUrl(item.url) && (
+          <small>
+            Local links only work on this computer. To share either link across devices, use a workspace
+            address others can reach.
+          </small>
+        )}
       </label>
       <section className="external">
         <h3>External link to v{revision.version}</h3>
-        <p>Anyone with the link can view and download this version for 7 days.</p>
+        <p>Anyone with the link can view and download this version for 7 days. Guests can’t access memory.</p>
         {!link && (
           <label>
             New link access
@@ -104,7 +129,8 @@ function Sharing({
         {active && (
           <small>
             {revision.allow_comments ? "Review" : "View-only"} link expires{" "}
-            {new Date(revision.shared_until!).toLocaleString()}
+            {new Date(revision.shared_until!).toLocaleString()}. Replacing this link immediately disables the
+            old one.
           </small>
         )}
         {link && (
@@ -183,6 +209,10 @@ function HistoryPanel({
             <small>
               {rev.filename} · {new Date(rev.created).toLocaleString()}
             </small>
+            <span>
+              Published by {rev.publisher}
+              {rev.agent && <small>Agent label · {rev.agent}</small>}
+            </span>
             {rev.note && <p>{rev.note}</p>}
           </button>
           {owner && rev.version !== item.version && (
@@ -190,7 +220,12 @@ function HistoryPanel({
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  if (!confirm("Publish a copy of v" + rev.version + " as a new version?")) return;
+                  if (
+                    !confirm(
+                      "Publish a copy of v" + rev.version + " as a new version? Memory stays unchanged.",
+                    )
+                  )
+                    return;
                   await post("/artifacts/" + item.id + "/versions/" + rev.version + "/restore", {
                     baseVersion: item.version,
                   });
@@ -314,7 +349,7 @@ function Composer({
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit();
-          if (e.key === "Escape") cancel();
+          if (e.key === "Escape" && (!reply || !value.trim() || confirm("Discard this reply?"))) cancel();
         }}
       />
       {external && (
@@ -432,11 +467,13 @@ export function Review({ path, user }: { path: string; user?: User }) {
       setFailure("");
     } catch (e) {
       if (current !== sequence.current) return;
-      if (e instanceof RequestError && e.status === 401 && !guest) location.reload();
+      if (e instanceof RequestError && e.status === 401 && !guest) return location.reload();
       if (e instanceof RequestError && [403, 404].includes(e.status)) {
         setItem(undefined);
         setSnapshot(undefined);
         setThreads([]);
+        setModal("");
+        document.title = "Artifacts";
         setFailure(guest ? "This link is unavailable or has expired." : e.message);
       } else setFailure("Connection interrupted. Retrying…");
     }
@@ -570,23 +607,31 @@ export function Review({ path, user }: { path: string; user?: User }) {
                   </>
                 )}
               </div>
+              <button title="Memory" onClick={() => open("memory")}>
+                <NotebookText />
+                <span className="memory-label">Memory</span>
+              </button>
               {item.versions.length > 1 && (
                 <button title="Compare versions" onClick={() => open("compare")}>
                   <Columns2 />
                   <span className="wide">Compare</span>
                 </button>
               )}
+              {item.can_edit && (
+                <button
+                  title={n === item.version ? "Upload new version" : "Go to the latest version to publish"}
+                  disabled={n !== item.version}
+                  onClick={() => open("upload")}
+                >
+                  <UploadCloud />
+                  <span className="wide">New version</span>
+                </button>
+              )}
               {owner && (
-                <>
-                  <button title="Upload new version" onClick={() => open("upload")}>
-                    <UploadCloud />
-                    <span className="wide">New version</span>
-                  </button>
-                  <button title="Share" className="primary" onClick={() => open("share")}>
-                    <Share />
-                    <span className="wide">Share</span>
-                  </button>
-                </>
+                <button title="Share" className="primary" onClick={() => open("share")}>
+                  <Share />
+                  <span className="wide">Share</span>
+                </button>
               )}
               <Account user={user} />
             </>
@@ -774,7 +819,8 @@ export function Review({ path, user }: { path: string; user?: User }) {
           </aside>
         )}
       </div>
-      {modal === "upload" && owner && <Upload item={item} user={user} close={close} />}
+      {item && <Memory item={item} current={n} open={modal === "memory"} close={close} />}
+      {modal === "upload" && item && user && <Upload item={item} user={user} close={close} />}
       {modal === "history" && item && (
         <HistoryPanel item={item} owner={!!owner} current={n} select={select} close={close} />
       )}

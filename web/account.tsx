@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, KeyRound, Plus, Users, LogOut, Unplug, LockKeyhole, Globe2, FileUp } from "lucide-react";
-import { type User, type Item, api, post, size, fragment } from "./api.js";
+import { ArrowRight, Plus, Users, LogOut, Unplug, LockKeyhole, Globe2, FileUp } from "lucide-react";
+import { type User, type Item, api, post, size, fragment, isLocalUrl } from "./api.js";
 import { Avatar, Brand, CopyField, Modal, useAction } from "./common.js";
+import { Agents } from "./connect.js";
 
 export function Login({ setup }: { setup: boolean }) {
   const invite = fragment.get("invite");
@@ -69,80 +70,6 @@ export function Login({ setup }: { setup: boolean }) {
 type Access = { id: string; label: string; expires: string };
 type Team = { members: (User & { active: boolean })[]; invites: Access[] };
 
-function Agents() {
-  const [tokens, setTokens] = useState<Access[]>([]);
-  const [token, setToken] = useState("");
-  const { busy, run, error } = useAction();
-  async function reload() {
-    setTokens(await api("/auth/tokens"));
-  }
-  useEffect(() => {
-    run(reload);
-  }, []);
-  return (
-    <>
-      <label>
-        Streamable HTTP endpoint
-        <CopyField value={location.origin + "/mcp"} />
-      </label>
-      <p>
-        Connect your MCP client with a bearer token. Each agent can read your workspace, comment as you and
-        publish revisions to your artifacts.
-      </p>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const fields = new FormData(event.currentTarget);
-          run(async () => {
-            const { token } = await post<{ token: string }>("/auth/tokens", { label: fields.get("label") });
-            setToken(token);
-            await reload();
-          });
-        }}
-      >
-        <label>
-          Agent name
-          <input name="label" required placeholder="Design assistant" maxLength={64} />
-        </label>
-        <button className="primary" disabled={busy}>
-          <KeyRound />
-          Create token
-        </button>
-      </form>
-      {token && (
-        <label className="notice">
-          Copy your token now. It will only appear once.
-          <CopyField value={token} />
-        </label>
-      )}
-      {error}
-      {tokens.map((key) => (
-        <div key={key.id} className="row spread record">
-          <div>
-            <b>{key.label}</b>
-            <small>Expires {new Date(key.expires).toLocaleDateString()}</small>
-          </div>
-          <button
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await api("/auth/tokens/" + key.id, "DELETE");
-                setToken("");
-                await reload();
-              })
-            }
-          >
-            Revoke
-          </button>
-        </div>
-      ))}
-      <a href="https://github.com/bshaan77/artifacts#connect-an-agent" target="_blank" rel="noreferrer">
-        Setup guide and local file uploads ↗
-      </a>
-    </>
-  );
-}
-
 function Members() {
   const [team, setTeam] = useState<Team>();
   const [link, setLink] = useState("");
@@ -169,7 +96,17 @@ function Members() {
         <Plus />
         Create invite link
       </button>
-      {link && <CopyField value={link} />}
+      {link && (
+        <div>
+          <CopyField value={link} />
+          {isLocalUrl(link) && (
+            <small>
+              This invite only works on this computer. For teammates on other devices, use a workspace HTTPS
+              URL they can reach.
+            </small>
+          )}
+        </div>
+      )}
       {error}
       {team?.invites.map((invite) => (
         <div className="row spread record" key={invite.id}>
@@ -277,6 +214,9 @@ export function Account({ user, connect = false }: { user: User; connect?: boole
 
 export function Upload({ item, close, user }: { item?: Item; close: () => void; user: User }) {
   const [file, setFile] = useState<File>();
+  const [baseVersion] = useState(item?.version ?? 0);
+  const stale = item && item.version !== baseVersion;
+  const revoked = item && !item.can_edit;
   const [title, setTitle] = useState("");
   const [visibility, setVisibility] = useState("private");
   const { error, run, busy } = useAction();
@@ -290,10 +230,10 @@ export function Upload({ item, close, user }: { item?: Item; close: () => void; 
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!file) return;
+          if (!file || stale || revoked) return;
           const data = new FormData(event.currentTarget);
           data.set("file", file);
-          if (item) data.set("baseVersion", String(item.version));
+          if (item) data.set("baseVersion", String(baseVersion));
           else data.set("visibility", visibility);
           run(async () => {
             const result = await post<Item>(
@@ -354,10 +294,23 @@ export function Upload({ item, close, user }: { item?: Item; close: () => void; 
             </button>
           </div>
         )}
+        {!item && visibility === "workspace" && (
+          <small>All members can read every version and memory revision and leave comments.</small>
+        )}
+        {revoked && <p role="alert">You no longer have edit access. Copy your notes before closing.</p>}
+        {stale && !revoked && (
+          <p role="alert">
+            Your upload is based on v{baseVersion}.{" "}
+            <a href={item.url} target="_blank" rel="noreferrer">
+              Review v{item.version} in a new tab
+            </a>
+            , reconcile your file and reopen Upload there. Copy any notes before closing this draft.
+          </p>
+        )}
         {file && file.size > user.maxBytes && <p role="alert">Choose a smaller file.</p>}
         {error}
-        <button className="primary" disabled={!file || busy || file.size > user.maxBytes}>
-          {busy ? "Uploading…" : item ? "Publish version " + (item.version + 1) : "Upload artifact"}
+        <button className="primary" disabled={!file || busy || stale || revoked || file.size > user.maxBytes}>
+          {busy ? "Uploading…" : item ? "Publish version " + (baseVersion + 1) : "Upload artifact"}
         </button>
       </form>
     </Modal>
