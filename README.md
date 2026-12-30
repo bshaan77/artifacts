@@ -28,11 +28,13 @@ The film illustrates a Claude Code, Codex and Cursor Agent handoff using three t
 
 ## Hand off a file in v0.3
 
-1. Publish a dashboard from one agent or choose **Try an example**. Open **Memory** to see why the dashboard starts with 30 days. Pin a request for a 14-day view.
+1. Choose **Try an example** in an empty library. Open **Memory** to see why the dashboard starts with 30 days. Pin a request for a 14-day view.
 2. Invite a teammate to the workspace. In **Share**, enter their member email and choose **Add editor**. The dashboard can stay private.
 3. Have your teammate [connect their own agent](docs/clients.md) and give it the artifact URL and this prompt.
 
 > Use get_artifact_context to read the decisions and open requests. Read the latest file and add the 14-day option. Keep the default and explain why. Publish a revision at the same URL using the version you read. Leave the comment open for review.
+
+Using your own file? Open **Memory → Edit memory** or ask your agent to [record a decision and its reason](docs/api.md#hand-off-context) with `update_artifact_memory`. Only the example starts with a saved decision.
 
 Check **Version history** to see who published the update. Memory stays with the artifact when you restore a file or resolve a thread. Ask a fresh agent to use `search_artifact_memory` to find the decision by its reason.
 
