@@ -79,8 +79,8 @@ export function createRoom(path: string) {
 export type Room = ReturnType<typeof createRoom>;
 
 function color(peer: Presence) {
-  if (peer.agent) return "#6540d5";
-  return ["#dc5538", "#187c6b", "#146ac4", "#b53878"][parseInt(peer.key[0], 16) % 4];
+  if (peer.agent) return "var(--pine)";
+  return ["#be462c", "#187c6b", "#146ac4", "#b53878"][parseInt(peer.key[0], 16) % 4];
 }
 
 function People({ room }: { room: Room }) {
