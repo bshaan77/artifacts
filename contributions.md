@@ -37,6 +37,8 @@ Run `docker compose up --build -d --wait` again after source changes. Stop the s
 | Pinned comments and discussion | [Annotation tools](web/markup.tsx), [HTML anchors](web/anchors.js) and [review screen](web/review.tsx) |
 | Uploads, revisions and sharing | [Artifact routes](server/artifacts.ts) and [storage](server/storage.ts) |
 | MCP tools and local files | [Tool definitions](server/tools.ts), [stdio bridge](server/stdio.ts) and [API reference](docs/api.md) |
+| Memory and editing rights | [Memory API](server/memory.ts), [permissions](server/access.ts), [review UI](web/memory.tsx) and [handoff tests](tests/handoff.mjs) |
+| Connecting agents | [Client setup](web/connect.tsx) and [client guide](docs/clients.md) |
 | Accounts and invitations | [Account UI](web/account.tsx) and [authentication](server/auth.ts) |
 
 ## Check your changes

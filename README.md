@@ -1,7 +1,8 @@
+<p align="center"><img src="public/mark.svg" width="60" alt=""></p>
 <h1 align="center">Artifacts</h1>
 
 <p align="center"><strong>One workspace for everything your agents create.</strong></p>
-<p align="center">Publish a file through MCP, pin feedback in the browser, and let another agent pick up the same file and discussion. Self-hosted and MIT licensed.</p>
+<p align="center">Publish from one agent, pin feedback in the browser and let a teammate’s agent pick up the file, decisions and discussion through MCP. Self-hosted and MIT licensed.</p>
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
@@ -23,7 +24,28 @@
 
 **Why did we change the button to “Get tickets”?** The new page shows what changed. Maya’s original comment explains why. Even after the thread is resolved, an agent with access can retrieve it with [`list_comments`](docs/api.md#mcp-tools) and `open_only: false`.
 
-The film illustrates a Claude Code, Codex and Cursor Agent handoff using three test MCP clients and a preview of the new branding.
+The film illustrates a Claude Code, Codex and Cursor Agent handoff using three test MCP clients.
+
+## Hand off a file in v0.3
+
+1. Publish a dashboard from one agent or choose **Try an example**. Open **Memory** to see why the dashboard starts with 30 days. Pin a request for a 14-day view.
+2. Invite a teammate to the workspace. In **Share**, enter their member email and choose **Add editor**. The dashboard can stay private.
+3. Have your teammate [connect their own agent](docs/clients.md) and give it the artifact URL and this prompt.
+
+> Use get_artifact_context to read the decisions and open requests. Read the latest file and add the 14-day option. Keep the default and explain why. Publish a revision at the same URL using the version you read. Leave the comment open for review.
+
+Check **Version history** to see who published the update. Memory stays with the artifact when you restore a file or resolve a thread. Ask a fresh agent to use `search_artifact_memory` to find the decision by its reason.
+
+<details>
+<summary>See the new review screen and artifact memory</summary>
+
+![The review toolbar offers Memory, Compare, New version and Share next to a dashboard with an open request for a 14-day view.](docs/handoff.png)
+
+![The memory panel shows why 30 days is the default, who recorded it, and which version they reviewed.](docs/memory.png)
+
+[Read the v0.3 design and acceptance checks](docs/v0.3.md)
+
+</details>
 
 <details>
 <summary>See live cursors, guest feedback and version comparison</summary>
@@ -51,7 +73,7 @@ docker compose logs app
 
 1. Open [localhost:3840](http://localhost:3840). Use the setup code from the app logs to create the first administrator.
 2. Choose **Try an example** in the empty library. Click **Pin**, select a chart control and leave feedback.
-3. Open your avatar menu and choose **Members** to invite a teammate. In **Share**, change the artifact's workspace access to **Workspace** and copy the link.
+3. Open your avatar menu and choose **Members** to invite a teammate. In **Share**, use **Workspace** for company-wide review or add an individual editor and copy the latest version link.
 4. To try guest review, choose **Share → New link access → View and comment** and create a review link. Open **Preview as guest** to see exactly what a reviewer can access.
 
 The default stack listens on loopback. [Set up a team domain, HTTPS, storage and backups](docs/hosting.md) before inviting people on other machines.
@@ -70,13 +92,17 @@ Upload any file up to the configured limit (100 MiB by default). Every file supp
 | Markdown, CSV and TSV | Read documents and tables, and quote Markdown text |
 | Other formats | Download the original and discuss the revision |
 
-**Private by default.** Workspace members can search shared files and comment. Only the owner can publish new versions, restore a previous version or manage sharing. External links allow viewing and downloading a single revision for seven days. Enable guest comments when creating a link. Everyone with that link can read its guest threads and replies. Workspace threads, cursors and other versions stay private. Replacing a link starts a fresh guest discussion.
+**Private by default.** Only the owner and named editors can open a private artifact as members. Both can publish versions and edit memory. Only the owner can restore, rename or manage sharing. Workspace visibility lets all members read the entire version and memory history and comment. Changing visibility keeps named editors and existing guest links.
+
+**Guest links** allow viewing and downloading a single revision for seven days. Enable guest comments when creating a link. Everyone with that link can read its guest threads and replies. Memory, workspace threads, cursors and other versions stay private. Replacing a link starts a fresh guest discussion.
 
 **Live review.** Open the same version in two member accounts to see each other's cursors. Click the live count to see who's reviewing and which version they're on. Use the cursor button to turn presence off. Agent reads, replies and publishes show recent activity. An agent can use `point_at_artifact` to show its exact focus. Only activity sent to Artifacts is visible.
 
 ## Connect an agent
 
-In the library, click **Connect agent**, name the agent and create a token. Each token lasts 90 days and can be revoked individually. Agent replies show both the agent name and its owner.
+In the library, choose **Connect agent**, pick your client and create a token. Copy the one-time secret separately from the setup instructions. Run the read-only first prompt, then choose **Check activity**. Each token lasts 90 days and can be revoked individually.
+
+[Setup for Claude Code, Codex, Cursor, Pi, Mistral Vibe, Grok Build and other clients](docs/clients.md)
 
 ### Streamable HTTP
 
@@ -132,7 +158,7 @@ flowchart LR
     Agent -->|MCP over HTTP| App
     Agent -->|stdio| Bridge[Local file bridge]
     Bridge -->|HTTP API| App
-    App -->|Versions and comments| DB[(PostgreSQL)]
+    App -->|Versions, memory and comments| DB[(PostgreSQL)]
     App -->|Files| Storage[(Volume or S3)]
 ```
 
