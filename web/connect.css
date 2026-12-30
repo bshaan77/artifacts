@@ -1,0 +1,66 @@
+dialog:has(.connect) {
+  width: min(580px, 94vw);
+}
+.connect,
+.connect section,
+.connect .notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.connect {
+  gap: 13px;
+  font-size: 13px;
+}
+.connect form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.connect form :is(input, select, button) {
+  height: 39px;
+  padding-block: 0;
+}
+.connect pre {
+  padding: 12px;
+  white-space: pre-wrap;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  user-select: all;
+  line-height: 1.4;
+}
+.connect [role="status"]:empty {
+  display: none;
+}
+.connect section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+.connect section > .row button,
+.connect .notice button {
+  font-size: 12px;
+  padding: 0 9px;
+  height: 32px;
+}
+.connect .record {
+  padding: 10px 0;
+}
+.connect .record:first-child {
+  border: 0;
+  padding-top: 0;
+}
+@media (max-width: 510px) {
+  .connect form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .connect form label:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 360px) {
+  .connect form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

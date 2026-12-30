@@ -46,9 +46,27 @@ function Library({ user }: { user: User }) {
   async function example() {
     const form = new FormData();
     const sample = await fetch("/example.html");
+    if (!sample.ok) throw Error("Could not load the example dashboard.");
     form.set("file", await sample.blob(), "growth.html");
     form.set("title", "Growth dashboard");
     const result = await post<Item>("/artifacts", form);
+    try {
+      await api("/artifacts/" + result.id + "/memory", "PUT", {
+        base_version: result.version,
+        base_revision: 0,
+        purpose: "Compare acquisition trends at the weekly growth review.",
+        constraints: "Keep the dashboard usable offline. Use only the sample data in this file.",
+        decisions: [
+          {
+            decision: "Show 30 days by default.",
+            reason: "The team compares a full month of signups with the previous period.",
+          },
+        ],
+        sources: "Example dashboard · growth.html, v1",
+      });
+    } catch {
+      throw Error("The dashboard was created without sample memory. Open it from your library.");
+    }
     location.assign("/a/" + result.id);
   }
   return (
@@ -111,7 +129,7 @@ function Library({ user }: { user: User }) {
             <h2>{query ? "No matching artifacts" : "Start your first review"}</h2>
             {!query && (
               <>
-                <p>Upload a file, connect an agent or explore an interactive example.</p>
+                <p>Upload a file or try a dashboard. Open Memory to see why it starts with 30 days.</p>
                 <button onClick={() => run(example)} disabled={busy}>
                   <Sparkles />
                   Try an example <ArrowRight />
@@ -130,6 +148,7 @@ function Library({ user }: { user: User }) {
                   <strong>{item.title}</strong>
                   <small>
                     {kind(item.filename)} · {size(item.size)} · v{item.version}
+                    {item.can_edit && user.id !== item.author && " · Editor"}
                   </small>
                 </div>
                 <span className="row muted wide">
